@@ -1,0 +1,109 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Docker Compose — Todo App + GlitchTip (self-hosted, Sentry-SDK compatible)
+#
+# Quick start:
+#   1. cp .env.compose .env
+#   2. Edit .env (set a strong GLITCHTIP_SECRET_KEY)
+#   3. docker compose up -d
+#   4. docker compose run --rm glitchtip-web ./manage.py createsuperuser
+#   5. Open http://localhost:8000 → create org/project → copy DSN
+#   6. Set VITE_SENTRY_DSN in .env, then: docker compose up -d --build todo-app
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── PostgreSQL ──────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: glitchtip
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-glitchtip}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U glitchtip"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ───────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── GlitchTip web ───────────────────────────────────────────────────────────
+  glitchtip-web:
+    image: glitchtip/glitchtip:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${GLITCHTIP_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: postgresql://glitchtip:${POSTGRES_PASSWORD:-glitchtip}@postgres/glitchtip
+      REDIS_URL: redis://redis:6379
+      SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?Set GLITCHTIP_SECRET_KEY in .env}
+      GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:-http://localhost:8000}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-admin@example.com}
+      EMAIL_URL: ${EMAIL_URL:-consolemail://}
+      CELERY_WORKER_CONCURRENCY: 2
+    volumes:
+      - glitchtip-uploads:/code/uploads
+
+  # ── GlitchTip background worker + beat scheduler ────────────────────────────
+  glitchtip-worker:
+    image: glitchtip/glitchtip:latest
+    restart: unless-stopped
+    command: ./bin/run-celery-with-beat.sh
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://glitchtip:${POSTGRES_PASSWORD:-glitchtip}@postgres/glitchtip
+      REDIS_URL: redis://redis:6379
+      SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?Set GLITCHTIP_SECRET_KEY in .env}
+      CELERY_WORKER_CONCURRENCY: 2
+
+  # ── Run DB migrations (exits when done) ────────────────────────────────────
+  glitchtip-migrate:
+    image: glitchtip/glitchtip:latest
+    command: ./manage.py migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://glitchtip:${POSTGRES_PASSWORD:-glitchtip}@postgres/glitchtip
+      SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?Set GLITCHTIP_SECRET_KEY in .env}
+
+  # ── Todo SPA ────────────────────────────────────────────────────────────────
+  todo-app:
+    build:
+      context: .
+      args:
+        # Baked into the JS bundle at build time.
+        # Get this from GlitchTip: Settings → Projects → Client Keys
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+    restart: unless-stopped
+    ports:
+      - "${TODO_PORT:-8080}:80"
+    depends_on:
+      - glitchtip-web
+
+volumes:
+  postgres-data:
+  redis-data:
+  glitchtip-uploads:

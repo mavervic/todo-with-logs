@@ -72,6 +72,26 @@ function TodoItem({ todo, onToggle, onDelete }) {
   )
 }
 
+// ── DEV-ONLY: renders a button that throws to test the Error Boundary ────────
+function ErrorThrower() {
+  const [shouldThrow, setShouldThrow] = useState(false)
+  if (shouldThrow) throw new Error('Test error: Error Boundary works! 🎉')
+  return (
+    <button
+      onClick={() => setShouldThrow(true)}
+      style={{
+        display: 'block', margin: '1rem auto 0',
+        padding: '.4rem 1rem', fontSize: '.8rem',
+        background: '#fef2f2', color: '#ef4444',
+        border: '1.5px dashed #ef4444', borderRadius: '6px',
+        cursor: 'pointer',
+      }}
+    >
+      💥 Throw test error
+    </button>
+  )
+}
+
 export default function App() {
   const { todos, addTodo, toggleTodo, deleteTodo, clearCompleted } = useTodos()
   const [filter, setFilter] = useState('All')
@@ -129,6 +149,8 @@ export default function App() {
           )}
         </div>
       </div>
+
+      {new URLSearchParams(window.location.search).has('test_error') && <ErrorThrower />}
     </>
   )
 }
